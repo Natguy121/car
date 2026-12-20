@@ -11,6 +11,9 @@ html,body{margin:0;height:100%;overflow:hidden;background:#87ceeb;font-family:"T
 canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none}
 .hidden{display:none!important}
 #walkBox{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center;padding:10px 14px;font-weight:700;max-width:94vw}
+#modal select{background:#1e2250;color:#fff;border:2px solid #4a4f9a;padding:6px;border-radius:8px;font:inherit}
+#modal input[type=color]{height:36px;padding:2px;cursor:pointer}
+#modal h3{margin:12px 0 6px}
 #walkBox .wk{width:100%;text-align:center;font-size:11px;color:var(--mut);font-weight:600}
 body.walking #partsPanel,body.walking #statsPanel,body.walking #toolbar,body.walking #paintBar,body.walking #hint{display:none!important}
 #bWalk.on{outline:2px solid #ffd23f}
@@ -187,6 +190,7 @@ body.touch #touch .tb{width:68px;height:68px}
     <div class="spacer"></div>
     <button class="y" id="bShop">🛒<span class="tx"> Shop</span></button>
     <button id="bSlots">💾<span class="tx"> Designs</span></button>
+    <button id="bOwner" class="y hidden" title="Owner Mode">👑<span class="tx"> Owner</span></button>
     <button id="bWalk" title="Walk around the garage (G)">🚶<span class="tx"> Walk</span></button>
     <button class="p" id="bCheck">✅<span class="tx"> Auto-Check</span></button>
     <button class="b" id="bTest">🧪<span class="tx"> Test Drive</span></button>
@@ -541,15 +545,23 @@ const CATS = [['all','All','🧩'],['fav','Favorites','⭐'],['frame','Frame','�
 const CAT_COL = {frame:0xbdc3c7,wheel:0x2d3436,power:0x636e72,defense:0x95a5a6,special:0x6c5ce7,weapon:0x2d3436,terrain:0xe1b12c,pet:0xffeaa7,crazy:0xfd79a8,deco:0xffd23f};
 const CAT_ICON = {frame:'🧱',wheel:'🛞',power:'⚙️',defense:'🛡️',special:'✨',weapon:'💣',terrain:'⛏️',pet:'🐾',crazy:'🤪',deco:'🎀'};
 const BLOCKS = {}; const BLOCK_LIST = [];
-for (const r of BLOCK_ROWS) {
+function defFromRow(r){
   const [id,name,cat,cost,wt,hp,look,size,fx,params,desc] = r;
   const d = {id,name,cat,cost,wt,hp,look,size,fx:fx||null,p:params||{},desc};
   d.col = d.p.col ?? (cat==='frame' ? 0xbdc3c7 : CAT_COL[cat]);
   d.icon = d.p.icon || (cat==='wheel'?'🛞':cat==='power'&&fx==='engine'?'⚙️':CAT_ICON[cat]);
   d.impl = !d.fx || IMPLEMENTED_FX.has(d.fx) && !['joint','bounce','sticky','slippery'].includes(d.fx);
-  BLOCKS[id]=d; BLOCK_LIST.push(d);
-}
+  return d; }
+for (const r of BLOCK_ROWS){ const d=defFromRow(r); BLOCKS[d.id]=d; BLOCK_LIST.push(d); }
 const SEAT_ID = 0;
+/* ---- OWNER DATA: custom blocks, colors and starting designs made in Owner Mode (pasted in from an owner code) ---- */
+const OWNER_DATA = {blocks:[], colors:[], slots:null};
+// A custom block copies how its "base" block works (shape + function) and overrides name/look/stats.
+function registerCustom(cb){ const base=BLOCKS[cb.base]; if(!base) return;
+  const row=[cb.id,cb.name,cb.cat||base.cat,cb.cost??base.cost,cb.wt??base.wt,cb.hp??base.hp,base.look,cb.size||base.size.slice(),base.fx,{...base.p,col:cb.col??base.col,icon:cb.icon||base.icon,custom:1,noplace:undefined},cb.desc||base.desc];
+  const d=defFromRow(row); const old=BLOCKS[cb.id]; BLOCKS[cb.id]=d; const i=BLOCK_LIST.indexOf(old); if(i>=0) BLOCK_LIST[i]=d; else BLOCK_LIST.push(d); }
+function unregisterCustom(id){ const d=BLOCKS[id]; if(!d) return; delete BLOCKS[id]; const i=BLOCK_LIST.indexOf(d); if(i>=0) BLOCK_LIST.splice(i,1); }
+OWNER_DATA.blocks.forEach(registerCustom);
 
 /* ============================== 2. UTILITIES ============================== */
 const C = 0.5;                       // grid cell size in meters
@@ -580,13 +592,17 @@ function defaultSave(){return {v:1,gold:150,inv:{0:1,1:20,4:6,8:6,6:2,21:4,23:2,
   stats:{runs:0,wins:0,coins:0},ach:{},settings:{sound:true,music:true,shadows:!isTouch}};}
 let SAVE;
 function loadSave(){try{SAVE=JSON.parse(localStorage.getItem(SAVE_KEY));}catch(e){SAVE=null;}
-  if(!SAVE||SAVE.v!==1){SAVE=defaultSave();}
+  if(!SAVE||SAVE.v!==1){SAVE=defaultSave(); if(OWNER_DATA.slots) OWNER_DATA.slots.forEach((sl,i)=>{ if(sl&&i<6) SAVE.slots[i]=JSON.parse(JSON.stringify(sl)); });}
   const d=defaultSave(); for(const k in d) if(SAVE[k]===undefined) SAVE[k]=d[k];
   while(SAVE.slots.length<NSLOTS) SAVE.slots.push(null);
+  if(!SAVE.custom) SAVE.custom={blocks:[],colors:[]}; SAVE.custom.blocks.forEach(registerCustom);
+  for(const c of [...OWNER_DATA.colors,...SAVE.custom.colors]) if(!PALETTE.includes(c)) PALETTE.push(c);
+  for(const sl of SAVE.slots) if(sl) sl.blocks=sl.blocks.filter(b=>BLOCKS[b.id]);
   if(!SAVE.slots[SAVE.cur]) SAVE.slots[SAVE.cur]={name:'New Car',blocks:[]};
 }
 function persist(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(SAVE));}catch(e){}}
-function owned(id){return SAVE.inv[id]||0;}
+function owned(id){return SAVE.owner?999:(SAVE.inv[id]||0);}
+const OWNER_HASH=2308173599; function codeHash(t){ let h=7; for(const ch of t) h=(Math.imul(h,31)+ch.codePointAt(0))>>>0; return h; }
 function unlockAch(key,label){if(SAVE.ach[key])return;SAVE.ach[key]=1;persist();toast('🏆 Achievement: '+label,3500);Sfx.play('win');}
 
 /* ----- Audio (Web Audio API, all synthesized) ----- */
@@ -1007,7 +1023,7 @@ const Garage={
   canPlace(b){ const def=BLOCKS[b.id]; if(!def||def.p.noplace) return {ok:false,why:'Not placeable'};
     const d=blockDims(b); for(let k=0;k<3;k++){ const lo=[GRID.x0,GRID.y0,GRID.z0][k], hi=[GRID.x1,GRID.y1,GRID.z1][k]; if(b.p[k]<lo||b.p[k]+d[k]-1>hi) return {ok:false,why:'Outside build area'}; }
     let hit=false; forCells(b,(x,y,z)=>{ if(this.occ.has(ck(x,y,z))) hit=true; }); if(hit) return {ok:false,why:'Space is taken'};
-    if(this.d.blocks.length>=SAVE.partLimit) return {ok:false,why:`Part limit reached (${SAVE.partLimit}). Upgrade in the Shop!`};
+    if(this.d.blocks.length>=(SAVE.owner?400:SAVE.partLimit)) return {ok:false,why:`Part limit reached (${SAVE.partLimit}). Upgrade in the Shop!`};
     if(this.used(b.id)>=owned(b.id)) return {ok:false,why:`You own no more ${def.name}. Buy more in the Shop!`};
     if(def.fx==='seat'&&this.used(b.id)>=1) return {ok:false,why:'Only one Driver Seat allowed'};
     return {ok:true}; },
@@ -1058,8 +1074,8 @@ const Garage={
     this.ghostSig=''; this.updateGhost(); this.updateStats(); this.updateTop();
     if(save) persist();
   },
-  updateTop(){ $('#gGold').textContent='💰 '+fmt(SAVE.gold); $('#gParts').textContent=`🧩 ${this.d.blocks.length}/${SAVE.partLimit}`; $('#gSlot').textContent='💾 '+this.d.name;
-    $('#gParts').style.color=this.d.blocks.length>=SAVE.partLimit?'#ff8a8a':''; },
+  updateTop(){ $('#gGold').textContent='💰 '+fmt(SAVE.gold); $('#gParts').textContent=SAVE.owner?`👑 ${this.d.blocks.length} parts`:`🧩 ${this.d.blocks.length}/${SAVE.partLimit}`; $('#gSlot').textContent='💾 '+this.d.name;
+    $('#gParts').style.color=!SAVE.owner&&this.d.blocks.length>=SAVE.partLimit?'#ff8a8a':''; },
   updateStats(){ const st=carStats(this.d.blocks); this.stats=st;
     const bars=[['⚖️ Weight',st.weight,400,'#e67e22',fmt(st.weight)],['⚙️ Power',st.power,300,'#e74c3c',fmt(st.power)],['💨 Speed',st.vmax*3.6,180,'#4cc9f0',fmt(st.vmax*3.6)+' km/h'],['🛡️ Armor',st.hp,4000,'#95a5a6',fmt(st.hp)+' HP'],['🎯 Balance',st.balance,100,st.balance<45?'#ff5d5d':'#3ddc97',st.balance+'%']];
     $('#statBars').innerHTML=bars.map(([n,v,mx,c,t])=>`<div class="srow"><span>${n}</span><span>${t}</span></div><div class="bar"><i style="width:${clamp(v/mx*100,0,100)}%;background:${c}"></i></div>`).join('');
@@ -1136,13 +1152,14 @@ const Garage={
     $('#bMirror').onclick=()=>this.toggleMirror(); $('#bUndo').onclick=()=>this.undo(); $('#bRedo').onclick=()=>this.redo();
     $('#bClear').onclick=()=>{ if(!confirm('Remove all blocks except the Driver Seat?')) return; this.snapshot(); this.d.blocks=this.d.blocks.filter(b=>BLOCKS[b.id].fx==='seat'); this.refresh(); };
     $('#partsMin').onclick=()=>$('#partsPanel').classList.toggle('min'); $('#statsMin').onclick=()=>$('#statsPanel').classList.toggle('min');
-    const pb=$('#paintBar'); pb.innerHTML=PALETTE.map(c=>`<div class="pc" data-c="${c}" style="background:${hex(c)}"></div>`).join('')+
+    this.renderPaint();
+    this.setTool('place'); this.renderRecent();
+  },
+  renderPaint(){ const pb=$('#paintBar'); pb.innerHTML=PALETTE.map(c=>`<div class="pc" data-c="${c}" style="background:${hex(c)}"></div>`).join('')+
       `<div class="pc" data-c="-1" title="Rainbow (Paint Bucket)" style="background:linear-gradient(90deg,red,orange,yellow,green,blue,violet)"></div><button id="bMetal" style="padding:2px 8px;font-size:12px">✨ Metallic</button>`;
     pb.onclick=e=>{ const d=e.target.closest('.pc'); if(d){ this.paint=+d.dataset.c; pb.querySelectorAll('.pc').forEach(x=>x.classList.toggle('on',x===d)); Sfx.play('click'); }
       if(e.target.id==='bMetal'){ this.paintMetal=!this.paintMetal; e.target.classList.toggle('on',this.paintMetal); } };
-    pb.querySelector('.pc').classList.add('on');
-    this.setTool('place'); this.renderRecent();
-  },
+    (pb.querySelector(`.pc[data-c="${this.paint}"]`)||pb.querySelector('.pc')).classList.add('on'); },
   itemHTML(d){ const own=owned(d.id), used=this.used(d.id), fav=SAVE.fav.includes(d.id);
     const lock=own===0; return `<div class="it ${lock?'lock':''} ${d.id===this.sel?'sel':''}" data-id="${d.id}"><span class="sw" style="background:${hex(d.col)}"></span><span class="fav ${fav?'on':''}" data-fav="${d.id}">★</span><div class="ic">${d.icon}</div><div class="nm">${d.name}</div><div class="cnt">${lock?'🔒 '+d.cost+'g':(own-used)+' left'}</div></div>`; },
   renderParts(){
@@ -1906,7 +1923,11 @@ function openCheck(){ const st=carStats(Garage.d.blocks); Sfx.play('click');
 function openSettings(){ const s=SAVE.settings;
   openModal(`<div class="mhead"><h2>⚙️ Settings</h2>${closeBtn}</div><div class="mbody" style="display:flex;flex-direction:column;gap:8px">
     <button id="sSound">${s.sound?'🔊 Sound: ON':'🔇 Sound: OFF'}</button><button id="sMusic">${s.music?'🎵 Music: ON':'🎵 Music: OFF'}</button>
-    <button id="sShadow">${s.shadows?'🌗 Shadows: ON':'🌗 Shadows: OFF (faster)'}</button><button class="b" id="sHelp">❓ How to play</button><button class="r" id="sReset">⚠️ Reset all progress</button></div>`);
+    <button id="sShadow">${s.shadows?'🌗 Shadows: ON':'🌗 Shadows: OFF (faster)'}</button><button class="b" id="sHelp">❓ How to play</button><button class="r" id="sReset">⚠️ Reset all progress</button>
+    <div style="display:flex;gap:6px;margin-top:6px">${SAVE.owner?'<button class="y" id="sOwnerOpen" style="flex:1">👑 Owner Mode is ON — open panel</button>':'<input id="sCode" type="password" placeholder="🔑 Owner code" style="flex:1"><button class="y" id="sCodeGo">Unlock</button>'}</div></div>`);
+  if(SAVE.owner) $('#sOwnerOpen').onclick=()=>openOwner();
+  else { const go=()=>{ if(codeHash($('#sCode').value.trim())===OWNER_HASH){ SAVE.owner=true; persist(); Sfx.play('win'); toast('👑 Owner Mode unlocked!'); ownerUI(); openOwner(); } else { Sfx.play('error'); toast('❌ Wrong code'); } };
+    $('#sCodeGo').onclick=go; $('#sCode').onkeydown=e=>{ e.stopPropagation(); if(e.key==='Enter') go(); }; }
   $('#sSound').onclick=()=>{ s.sound=!s.sound; Sfx.setOn(s.sound); persist(); openSettings(); };
   $('#sMusic').onclick=()=>{ s.music=!s.music; Music.set(s.music); persist(); openSettings(); };
   $('#sShadow').onclick=()=>{ s.shadows=!s.shadows; renderer.shadowMap.enabled=s.shadows; Garage.scene.traverse(o=>{ if(o.material) o.material.needsUpdate=true; }); persist(); openSettings(); };
@@ -1928,8 +1949,80 @@ function startRun(){ Sfx.init(); const st=carStats(Garage.d.blocks);
   openModal(`<div class="mhead"><h2>🏁 Choose start</h2>${closeBtn}</div><div class="mbody" style="display:flex;flex-direction:column;gap:8px">
     ${names.map((n,i)=>`<button class="${i<SAVE.zones?'g':''}" data-z="${i}" ${i<SAVE.zones?'':'disabled'}>${i<SAVE.zones?'':'🔒 '}${n}${i>0?' <small>(smaller chest reward)</small>':''}</button>`).join('')}</div>`);
   $('#modal').querySelectorAll('[data-z]').forEach(b=>b.onclick=()=>{ closeModal(); Drive.start('run',ZONE_START_CP[+b.dataset.z]); }); }
+// ---------- OWNER MODE ----------
+function ownerUI(){ $('#bOwner').classList.toggle('hidden',!SAVE.owner); Garage.renderParts(); Garage.updateTop(); Garage.refresh(false); }
+function hexStr(c){ return '#'+c.toString(16).padStart(6,'0'); }
+let ownerEdit=null;
+function openOwner(){ if(!SAVE.owner) return; const cu=SAVE.custom; const e=ownerEdit?cu.blocks.find(b=>b.id===ownerEdit):null;
+  const baseOpts=BLOCK_LIST.filter(d=>!d.p.custom).map(d=>`<option value="${d.id}" ${e&&e.base===d.id?'selected':''}>${d.icon} ${escapeHtml(d.name)} (${d.cat})</option>`).join('');
+  const catOpts=CATS.filter(c=>c[0]!=='all'&&c[0]!=='fav').map(c=>`<option value="${c[0]}" ${e&&e.cat===c[0]?'selected':''}>${c[2]} ${c[1]}</option>`).join('');
+  const sz=e?e.size:[2,1,2];
+  const list=cu.blocks.map(b=>`<div class="slot"><div style="font-size:20px">${escapeHtml(b.icon||'🧱')}</div><span style="width:18px;height:18px;border-radius:4px;background:${hexStr(b.col)}"></span><div class="sn">${escapeHtml(b.name)}<div style="font-size:12px;color:var(--mut)">works like ${escapeHtml(BLOCKS[b.base]?BLOCKS[b.base].name:'?')} · ${b.size.join('×')}</div></div><button data-oe="${b.id}">✏️</button><button class="r" data-od="${b.id}">🗑️</button></div>`).join('')||'<div style="color:var(--mut)">No custom blocks yet.</div>';
+  const cols=cu.colors.map(c=>`<span data-oc="${c}" title="Click to remove" style="display:inline-block;width:26px;height:26px;border-radius:6px;margin:2px;cursor:pointer;background:${hexStr(c)};border:2px solid #fff4"></span>`).join('')||'<span style="color:var(--mut)">none yet</span>';
+  const inp='style="width:100%"';
+  openModal(`<div class="mhead"><h2>👑 Owner Mode</h2>${closeBtn}</div><div class="mbody" style="font-size:14px">
+  <div style="color:var(--mut);margin-bottom:8px">You can place any block with no limits. Make blocks & colors, edit your 6 bays, then press <b>Get my code</b> and send it to Claude to put your designs into the game for everyone.</div>
+  <h3>🧱 ${e?'Edit block: '+escapeHtml(e.name):'Make a new block'}</h3>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+   <label style="grid-column:1/3">Works like (shape + function)<select id="oBase" ${inp}>${baseOpts}</select></label>
+   <label>Name<input id="oName" ${inp} maxlength="24" value="${e?escapeHtml(e.name):''}" placeholder="Mega Bumper"></label>
+   <label>Emoji icon<input id="oIcon" ${inp} maxlength="4" value="${e?escapeHtml(e.icon||''):''}" placeholder="🚀"></label>
+   <label>Category<select id="oCat" ${inp}><option value="">same as base</option>${catOpts}</select></label>
+   <label>Color<input id="oCol" type="color" ${inp} value="${e?hexStr(e.col):'#ff5e00'}"></label>
+   <label>Size X / Y / Z (cells)<div style="display:flex;gap:4px">${[0,1,2].map(k=>`<input id="oS${k}" type="number" min="1" max="8" value="${sz[k]}" style="width:33%">`).join('')}</div></label>
+   <label>Cost (gold)<input id="oCost" type="number" min="0" ${inp} value="${e?e.cost??'':''}" placeholder="same as base"></label>
+   <label>Weight<input id="oWt" type="number" min="0" step="0.5" ${inp} value="${e?e.wt??'':''}" placeholder="same as base"></label>
+   <label>Health (HP)<input id="oHp" type="number" min="1" ${inp} value="${e?e.hp??'':''}" placeholder="same as base"></label>
+   <label style="grid-column:1/3">Description<input id="oDesc" ${inp} maxlength="120" value="${e?escapeHtml(e.desc||''):''}" placeholder="What does it do?"></label>
+  </div>
+  <div style="display:flex;gap:6px;margin:8px 0"><button class="g" id="oSave">${e?'💾 Save changes':'➕ Create block'}</button>${e?'<button id="oCancel">Cancel</button>':''}</div>
+  ${list}
+  <h3>🎨 My colors</h3><div style="display:flex;gap:6px;align-items:center"><input id="oNewCol" type="color" value="#00ffaa"><button class="b" id="oAddCol">➕ Add color</button></div><div style="margin-top:4px">${cols}</div>
+  <h3>📤 Finish</h3><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="y" id="oExport">📤 Get my code</button><button id="oImport">📥 Load a code</button><button class="r" id="oLeave">🔒 Leave Owner Mode</button></div>
+  <textarea id="oCode" class="hidden" rows="5" style="width:100%;margin-top:6px;font-family:monospace;font-size:11px"></textarea><div id="oCodeBtns" class="hidden" style="display:flex;gap:6px"></div>
+  </div>`);
+  const m=$('#modal'); m.querySelectorAll('input,textarea,select').forEach(x=>x.addEventListener('keydown',ev=>{ if(ev.key!=='Escape') ev.stopPropagation(); }));
+  $('#oBase').onchange=()=>{ const b=BLOCKS[+$('#oBase').value]; [0,1,2].forEach(k=>$('#oS'+k).value=b.size[k]); $('#oCol').value=hexStr(b.col>=0?b.col:0xffffff); };
+  if(!e) $('#oBase').onchange();
+  $('#oSave').onclick=()=>{ const name=$("#oName").value.replace(/[<>&"'`]/g,"").trim(); if(!name){ toast('Give your block a name'); return; }
+    const num=(id)=>{ const v=$(id).value; return v===''?undefined:Math.max(0,+v); };
+    const cb={id:e?e.id:Math.max(999,...cu.blocks.map(b=>b.id),...OWNER_DATA.blocks.map(b=>b.id))+1, base:+$('#oBase').value, name, icon:$("#oIcon").value.replace(/[<>&"'`]/g,"").trim(), cat:$('#oCat').value||undefined,
+      col:parseInt($('#oCol').value.slice(1),16), size:[0,1,2].map(k=>clamp(Math.round(+$('#oS'+k).value||1),1,8)), cost:num('#oCost'), wt:num('#oWt'), hp:num('#oHp'), desc:$("#oDesc").value.replace(/[<>&"'`]/g,"").trim()};
+    if(e) Object.assign(e,cb); else cu.blocks.push(cb); registerCustom(cb); ownerEdit=null; persist();
+    Garage.sel=cb.id; Garage.cat='all'; Garage.setTool('place'); ownerUI(); Sfx.play('buy'); toast(`✅ ${name} ${e?'updated':'created'} — it's selected, place it!`); openOwner(); };
+  if(e) $('#oCancel').onclick=()=>{ ownerEdit=null; openOwner(); };
+  m.querySelectorAll('[data-oe]').forEach(b=>b.onclick=()=>{ ownerEdit=+b.dataset.oe; openOwner(); });
+  m.querySelectorAll('[data-od]').forEach(b=>b.onclick=()=>{ const id=+b.dataset.od; if(!confirm('Delete this block? It is also removed from your cars.')) return;
+    cu.blocks=cu.blocks.filter(x=>x.id!==id); unregisterCustom(id); for(const sl of SAVE.slots) if(sl) sl.blocks=sl.blocks.filter(x=>x.id!==id);
+    if(Garage.sel===id) Garage.sel=1; persist(); ownerUI(); Garage.refreshHall(); openOwner(); });
+  $('#oAddCol').onclick=()=>{ const c=parseInt($('#oNewCol').value.slice(1),16); if(!PALETTE.includes(c)) PALETTE.push(c); if(!cu.colors.includes(c)) cu.colors.push(c); persist(); Garage.renderPaint(); Sfx.play('click'); openOwner(); };
+  m.querySelectorAll('[data-oc]').forEach(x=>x.onclick=()=>{ const c=+x.dataset.oc; cu.colors=cu.colors.filter(y=>y!==c); const i=PALETTE.indexOf(c); if(i>=0&&!OWNER_DATA.colors.includes(c)) PALETTE.splice(i,1); persist(); Garage.renderPaint(); openOwner(); });
+  $('#oExport').onclick=async()=>{ const code=await makeOwnerCode(); const t=$('#oCode'); t.classList.remove('hidden'); t.value=code; t.readOnly=true; t.select();
+    const bb=$('#oCodeBtns'); bb.classList.remove('hidden'); bb.innerHTML='<button class="g" id="oCopy">📋 Copy code</button><span style="color:var(--mut);font-size:12px;align-self:center">'+code.length+' characters · paste it to Claude</span>';
+    $('#oCopy').onclick=()=>{ (navigator.clipboard?navigator.clipboard.writeText(code):Promise.reject()).then(()=>toast('📋 Copied! Send it to Claude.'),()=>{ t.select(); document.execCommand('copy'); toast('📋 Copied!'); }); }; };
+  $('#oImport').onclick=()=>{ const t=$('#oCode'); t.classList.remove('hidden'); t.readOnly=false; t.value=''; t.placeholder='Paste a code here'; t.focus();
+    const bb=$('#oCodeBtns'); bb.classList.remove('hidden'); bb.innerHTML='<button class="g" id="oLoad">📥 Load it (replaces your blocks, colors and bays)</button>';
+    $('#oLoad').onclick=async()=>{ try{ await loadOwnerCode(t.value.trim()); toast('✅ Code loaded'); openOwner(); }catch(err){ Sfx.play('error'); toast('❌ That code does not work'); } }; };
+  $('#oLeave').onclick=()=>{ SAVE.owner=false; persist(); closeModal(); ownerUI(); toast('🔒 Owner Mode off'); }; }
+// Code = "BACFT1Z-" + base64(deflate(JSON)) (or "BACFT1-" + base64(JSON) if the browser can't compress)
+async function makeOwnerCode(){ const pack=bl=>bl.map(b=>[b.id,...b.p,...b.r,b.c??null,b.m?1:0]);
+  const data={v:1,blocks:SAVE.custom.blocks,colors:SAVE.custom.colors,slots:SAVE.slots.map(s=>s?{name:s.name,b:pack(s.blocks)}:null)};
+  const bytes=new TextEncoder().encode(JSON.stringify(data)); let out=bytes, pre='BACFT1-';
+  if(window.CompressionStream){ out=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); pre='BACFT1Z-'; }
+  let bin=''; for(let i=0;i<out.length;i+=8192) bin+=String.fromCharCode(...out.subarray(i,i+8192)); return pre+btoa(bin); }
+async function decodeOwnerCode(code){ const z=code.startsWith('BACFT1Z-'); if(!z&&!code.startsWith('BACFT1-')) throw 'bad';
+  const bin=atob(code.slice(z?8:7).replace(/\s/g,'')); let bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));
+  if(z) bytes=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  const d=JSON.parse(new TextDecoder().decode(bytes)); d.slots=(d.slots||[]).map(s=>s?{name:s.name,blocks:s.b.map(a=>{ const o={id:a[0],p:a.slice(1,4),r:a.slice(4,7)}; if(a[7]!==null) o.c=a[7]; if(a[8]) o.m=1; return o; })}:null); return d; }
+async function loadOwnerCode(code){ const d=await decodeOwnerCode(code);
+  for(const b of SAVE.custom.blocks) unregisterCustom(b.id); SAVE.custom={blocks:d.blocks||[],colors:d.colors||[]}; SAVE.custom.blocks.forEach(registerCustom);
+  for(const c of SAVE.custom.colors) if(!PALETTE.includes(c)) PALETTE.push(c);
+  d.slots.slice(0,NSLOTS).forEach((s,i)=>{ SAVE.slots[i]=s?{name:s.name,blocks:s.blocks.filter(b=>BLOCKS[b.id])}:null; }); if(!SAVE.slots[SAVE.cur]) SAVE.cur=SAVE.slots.findIndex(x=>x); if(SAVE.cur<0){ SAVE.cur=0; SAVE.slots[0]={name:'Car 1',blocks:[]}; }
+  persist(); Garage.renderPaint(); Garage.loadSlot(SAVE.cur); ownerUI(); }
+window.__owner={makeOwnerCode,decodeOwnerCode,loadOwnerCode};
 // ---------- WIRING ----------
 $('#bShop').onclick=()=>{ Sfx.init(); Sfx.play('click'); openShop(); };
+$('#bOwner').onclick=()=>{ Sfx.init(); Sfx.play('click'); openOwner(); };
 $('#bWalk').onclick=()=>{ Sfx.init(); Garage.setWalk(!Garage.walk.on); };
 $('#bWalkBack').onclick=()=>Garage.setWalk(false);
 $('#bEnter').onclick=()=>{ if(Garage.walk.near>=0) Garage.enterBay(Garage.walk.near); };
@@ -1963,7 +2056,7 @@ function loop(now){ requestAnimationFrame(loop); const dt=Math.min(0.05,(now-las
   fpsAcc+=dt; fpsN++; if(fpsAcc>1){ window.__fps=Math.round(fpsN/fpsAcc); fpsAcc=0; fpsN=0; }
   if(STATE==='garage'){ Garage.update(dt); renderer.render(Garage.scene,Garage.cam); }
   else if(STATE==='drive'&&Drive.scene){ Drive.update(dt); if(Drive.scene) renderer.render(Drive.scene,Drive.cam); } }
-function init(){ loadSave(); Garage.init(); onResize(); window.addEventListener('resize',onResize);
+function init(){ loadSave(); Garage.init(); ownerUI(); onResize(); window.addEventListener('resize',onResize);
   $('#loading').classList.add('hidden'); window.__gameStarted=true; Garage.enter(); requestAnimationFrame(loop);
   if(!SAVE.ach.welcome){ SAVE.ach.welcome=1; persist(); openHelp(); } }
 window.__game={Garage,Drive,Track,BLOCKS,get SAVE(){return SAVE;},Input,persist,carStats};
