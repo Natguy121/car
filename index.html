@@ -14,6 +14,8 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:non
 #modal select{background:#1e2250;color:#fff;border:2px solid #4a4f9a;padding:6px;border-radius:8px;font:inherit}
 #modal input[type=color]{height:36px;padding:2px;cursor:pointer}
 #modal h3{margin:12px 0 6px}
+#baseBar{position:absolute;top:62px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:6px;padding:8px;max-width:96vw}
+#baseTools{display:flex;gap:4px;flex-wrap:wrap;justify-content:center}#baseTools button{padding:6px 9px}#baseTools button.on{outline:2px solid #ffd23f}
 #walkBox .wk{width:100%;text-align:center;font-size:11px;color:var(--mut);font-weight:600}
 body.walking #partsPanel,body.walking #statsPanel,body.walking #toolbar,body.walking #paintBar,body.walking #hint{display:none!important}
 #bWalk.on{outline:2px solid #ffd23f}
@@ -30,6 +32,7 @@ input{font-family:inherit;border-radius:8px;border:2px solid #4a55a2;background:
 #topbar button{padding:7px 10px}
 #logo{font-weight:900;font-size:18px;letter-spacing:.5px;color:var(--gold);text-shadow:0 2px 0 #b5651d;white-space:nowrap}
 @media (max-width:1400px){#logo{font-size:14px;max-width:160px;white-space:normal;line-height:1.05}}
+@media (max-width:1360px){#logo{display:none}}
 .chip{background:rgba(0,0,0,.35);border-radius:20px;padding:4px 10px;font-weight:700;white-space:nowrap}
 .chip.gold{color:var(--gold)}
 .spacer{flex:1}
@@ -227,7 +230,8 @@ body.touch #touch .tb{width:68px;height:68px}
     <button id="bRedo" title="Redo (Ctrl+Y)">↷</button>
     <button class="r" id="bClear" title="Remove all blocks except the seat">🧹</button>
   </div>
-  <div id="walkBox" class="panel hidden"><span id="walkTxt"></span><button id="bEnter" class="g hidden"></button><button id="bWalkBack">↩️ Back to my car</button><div class="wk">WASD/arrows or tap the floor to walk · drag to look</div></div>
+  <div id="walkBox" class="panel hidden"><span id="walkTxt"></span><button id="bEnter" class="g hidden"></button><button id="bEditBase" class="y hidden">🏗️ Edit base</button><button id="bWalkBack">↩️ Back to my car</button><div class="wk">WASD/arrows or tap the floor to walk · drag to look</div></div>
+  <div id="baseBar" class="panel hidden"><div id="baseTools"></div><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center"><span id="baseSel" style="font-size:12px;color:var(--mut)"></span><button id="bpRot">↻<span class="tx"> Rotate</span></button><button id="bpDel" class="r">🗑️</button><button id="bpReset">↩️<span class="tx"> Reset base</span></button><button id="bpDone" class="g">✅<span class="tx"> Done</span></button></div></div>
   <div id="hint" class="panel">🖱️ Click: use tool · Drag: orbit · Right-drag/Shift-drag: pan · Wheel: zoom<br>⌨️ 1-5 tools · R/T/F rotate · M mirror · Ctrl+Z/Y undo/redo</div>
 </div>
 
@@ -555,7 +559,7 @@ function defFromRow(r){
 for (const r of BLOCK_ROWS){ const d=defFromRow(r); BLOCKS[d.id]=d; BLOCK_LIST.push(d); }
 const SEAT_ID = 0;
 /* ---- OWNER DATA: custom blocks, colors and starting designs made in Owner Mode (pasted in from an owner code) ---- */
-const OWNER_DATA = {blocks:[], colors:[], slots:null};
+const OWNER_DATA = {blocks:[], colors:[], slots:null, base:null};
 // A custom block copies how its "base" block works (shape + function) and overrides name/look/stats.
 function registerCustom(cb){ const base=BLOCKS[cb.base]; if(!base) return;
   const row=[cb.id,cb.name,cb.cat||base.cat,cb.cost??base.cost,cb.wt??base.wt,cb.hp??base.hp,base.look,cb.size||base.size.slice(),base.fx,{...base.p,col:cb.col??base.col,icon:cb.icon||base.icon,custom:1,noplace:undefined},cb.desc||base.desc];
@@ -918,6 +922,37 @@ function carStats(blocks){
 }
 const PALETTE=[0xe74c3c,0xc0392b,0xff7675,0xfd79a8,0xe84393,0x9b59b6,0x6c5ce7,0x2f80ed,0x0984e3,0x74b9ff,0x00cec9,0x81ecec,0x00b894,0x2ecc71,0xbadc58,0x6ab04c,0xf1c40f,0xfdcb6e,0xf39c12,0xe67e22,0xd35400,0x8d6e63,0x5d4037,0xffffff,0xdfe6e9,0xb2bec3,0x7f8c8d,0x636e72,0x2d3436,0x111111];
 
+// ---------- GARAGE BASE LAYOUT (bays + props). Owner Mode edits it; the same base is rebuilt at the start of every run ----------
+const BASE_RECT={x0:-12,x1:82,z0:-14,z1:24}, BASE_ROAD=14;
+function defaultBase(){ return {bays:Array.from({length:NSLOTS},(_,i)=>[i*BAY_SP,0]),props:[]}; }
+function baseLayout(){ const b=SAVE.base||OWNER_DATA.base||defaultBase(); while(b.bays.length<NSLOTS) b.bays.push([b.bays.length*BAY_SP,0]); return b; }
+function ownBase(){ if(!SAVE.base) SAVE.base=JSON.parse(JSON.stringify(baseLayout())); return SAVE.base; }
+function bayBlocked(BL,i,np){ const B=BASE_RECT, hx=(GRID.x1-GRID.x0+1)*C/2+0.7, zb=-GRID.z0*C+0.7, zf=(GRID.z1+1)*C+3;
+  if(np[0]-hx<B.x0||np[0]+hx>B.x1||np[1]-zb<B.z0||np[1]+zf>B.z1) return 'Bay must stay inside the garage';
+  for(let j=0;j<BL.bays.length;j++){ if(j===i) continue; const [x,z]=BL.bays[j]; if(Math.abs(x-np[0])<hx*2+0.5&&Math.abs(z-np[1])<zb+zf+0.5) return 'Too close to bay '+(j+1); }
+  return null; }
+// size = collision box [x,y,z] (null = no collision)
+const PROP_TYPES={
+  wall:{name:'Wall',ic:'🧱',size:[4,3,0.5]}, crate:{name:'Crates',ic:'📦',size:[1.5,1.5,1.5]}, ramp:{name:'Ramp',ic:'📐',ramp:[4,6,1.2]},
+  tree:{name:'Tree',ic:'🌳',size:[0.8,3,0.8]}, cone:{name:'Cone',ic:'🚧',size:[0.5,0.8,0.5]}, barrel:{name:'Barrel',ic:'🛢️',size:[0.9,1.2,0.9]},
+  tires:{name:'Tire stack',ic:'🛞',size:[1.3,1.6,1.3]}, lamp:{name:'Lamp post',ic:'💡',size:[0.3,4,0.3]}, flag:{name:'Flag',ic:'🚩',size:[0.2,3,0.2]},
+  rug:{name:'Floor paint',ic:'🟩',size:null}, bench:{name:'Workbench',ic:'🛠️',size:[3,1,1.4]}, sign:{name:'Garage sign',ic:'🪧',size:[0.3,2.4,0.3]}};
+function makePropMesh(pr){ const g=new THREE.Group(); g.position.set(pr.x,0,pr.z); g.rotation.y=(pr.r||0)*HP; const T=PROP_TYPES[pr.t];
+  switch(pr.t){
+    case 'wall': g.add(M(boxG(4,3,0.5),mat(0xd6c9a8),0,1.5,0)); g.add(M(boxG(4.02,0.4,0.52),mat(0xf4a300),0,1.2,0)); break;
+    case 'crate': g.add(M(boxG(1.5,1.5,1.5),mat(0xb5813f),0,0.75,0)); g.add(M(boxG(1.55,0.15,1.55),mat(0x7a4f1d),0,1.2,0)); g.add(M(boxG(1.55,0.15,1.55),mat(0x7a4f1d),0,0.3,0)); break;
+    case 'ramp': { const [w,l,h]=T.ramp, a=Math.atan2(h,l), L=Math.hypot(l,h); const m=M(boxG(w,0.3,L),mat(0xf4a300)); m.rotation.x=-a; m.position.set(0,h/2-0.1,0); g.add(m); g.add(M(boxG(w,h,0.2),mat(0x8d6e63),0,h/2,l/2-0.1)); break; }
+    case 'tree': g.add(M(cylG(.3,.4,2,8),mat(0x6d4c41),0,1,0)); g.add(M(geo('ptree',()=>new THREE.ConeGeometry(1.4,2.8,8)),mat(0x2e8b57),0,3,0)); break;
+    case 'cone': g.add(M(geo('pcone',()=>new THREE.ConeGeometry(0.28,0.8,10)),mat(0xff7f27),0,0.4,0)); g.add(M(boxG(0.6,0.06,0.6),mat(0xff7f27),0,0.03,0)); break;
+    case 'barrel': g.add(M(cylG(.45,.45,1.2,14),mat(0x2f80ed),0,0.6,0)); g.add(M(cylG(.47,.47,.1,14),mat(0x1b4f91),0,0.9,0)); break;
+    case 'tires': for(let i=0;i<3;i++){ const t=M(geo('ptire',()=>new THREE.TorusGeometry(0.45,0.22,8,16)),mat(0x222222),0,0.25+i*0.48,0); t.rotation.x=HP; g.add(t); } break;
+    case 'lamp': g.add(M(cylG(.1,.12,4,8),mat(0x555555),0,2,0)); g.add(M(sphG(0.35,12,8),new THREE.MeshBasicMaterial({color:0xfff3b0}),0,4.1,0)); break;
+    case 'flag': g.add(M(cylG(.05,.05,3,6),mat(0xdddddd),0,1.5,0)); g.add(M(boxG(0.04,0.7,1.1),mat(0xe74c3c),0,2.6,0.55)); break;
+    case 'rug': { const m=new THREE.Mesh(new THREE.PlaneGeometry(4,4),mat(0x2ecc71)); m.rotation.x=-HP; m.position.y=0.012; m.receiveShadow=true; g.add(m); break; }
+    case 'bench': g.add(M(boxG(3,1,1.4),mat(0x8d6e63),0,0.5,0)); g.add(M(boxG(0.4,0.3,0.4),mat(0xe74c3c),-0.8,1.15,0)); break;
+    case 'sign': { g.add(M(boxG(.2,2.4,.2),mat(0x6d4c41),0,1.2,0)); const sp=new THREE.Mesh(new THREE.PlaneGeometry(3,0.8),new THREE.MeshBasicMaterial({map:textTex('🏁 GARAGE',0xffffff,'#c0392b'),transparent:true,side:THREE.DoubleSide})); sp.position.y=2.4; g.add(sp); break; }
+  }
+  return g; }
 const Garage={
   scene:new THREE.Scene(), cam:new THREE.PerspectiveCamera(50,1,0.1,500), group:new THREE.Group(),
   meshes:[], occ:new Map(), adj:[], floating:new Set(), tool:'place', sel:1, rot:[0,0,0], brushC:undefined, brushM:0,
@@ -949,22 +984,21 @@ const Garage={
   },
   enter(){ STATE='garage'; Music.mode='garage'; $('#garageUI').classList.remove('hidden'); $('#driveUI').classList.add('hidden');
     renderer.shadowMap.enabled=SAVE.settings.shadows; this.refresh(false); this.renderParts(); },
-  // ------- the garage hall: 6 bays, walk between them -------
-  buildHall(){ const h=this.hall=new THREE.Group(); this.scene.add(h); const span=(NSLOTS-1)*BAY_SP, x0=-12, x1=span+12, cx=(x0+x1)/2, wid=x1-x0;
+  // ------- the garage base: 6 bays + props, walk around, owner can rearrange -------
+  buildHall(){ const h=this.hall=new THREE.Group(); this.scene.add(h); const B=BASE_RECT, cx=(B.x0+B.x1)/2, wid=B.x1-B.x0, dep=B.z1-B.z0;
     const wallM=new THREE.MeshLambertMaterial({color:0xd6c9a8});
-    const back=new THREE.Mesh(new THREE.BoxGeometry(wid,12,1),wallM); back.position.set(cx,6,-14); back.receiveShadow=true; h.add(back);
-    for(const x of[x0,x1]){ const w=new THREE.Mesh(new THREE.BoxGeometry(1,12,32),wallM); w.position.set(x,6,2); h.add(w); }
-    const stripe=new THREE.Mesh(new THREE.BoxGeometry(wid,0.8,1.05),new THREE.MeshLambertMaterial({color:0xf4a300})); stripe.position.set(cx,2,-14); h.add(stripe);
-    const sign=new THREE.Sprite(new THREE.SpriteMaterial({map:textTex('🏁 GARAGE 🏁',0xffffff,'#c0392b')})); sign.scale.set(10,2,1); sign.position.set(cx,9.5,-13.3); h.add(sign);
-    const bench=new THREE.Mesh(new THREE.BoxGeometry(6,1,1.6),new THREE.MeshLambertMaterial({color:0x8d6e63})); bench.position.set(x0+4,0.5,-12.5); bench.castShadow=true; h.add(bench);
-    for(let i=0;i<4;i++){ const t=new THREE.Mesh(new THREE.TorusGeometry(0.55,0.25,8,16),new THREE.MeshLambertMaterial({color:0x222222})); t.rotation.x=HP; t.position.set(x1-3,0.25+i*0.5,-12); t.castShadow=true; h.add(t); }
-    const W=(GRID.x1-GRID.x0+1)*C, L=(GRID.z1-GRID.z0+1)*C, cz=(GRID.z0+GRID.z1+1)/2*C;
-    const padM=new THREE.MeshLambertMaterial({color:0x3d4f61}), lineM=new THREE.MeshLambertMaterial({color:0xf4d03f});
-    for(let i=0;i<NSLOTS;i++){ const bx=i*BAY_SP;
-      const pad=new THREE.Mesh(new THREE.PlaneGeometry(W+1.2,L+1.2),padM); pad.rotation.x=-HP; pad.position.set(bx,0.002,cz); pad.receiveShadow=true; h.add(pad);
-      for(const sx of[-1,1]){ const ln=new THREE.Mesh(new THREE.BoxGeometry(0.2,0.03,L+1.2),lineM); ln.position.set(bx+sx*(W/2+0.7),0.015,cz); h.add(ln); }
-      const num=new THREE.Mesh(new THREE.PlaneGeometry(3.2,0.8),new THREE.MeshBasicMaterial({map:textTex('BAY '+(i+1),0x222222,'#f4d03f'),transparent:true})); num.rotation.x=-HP; num.position.set(bx,0.02,L/2+cz+2); h.add(num); }
+    const fl=new THREE.Mesh(new THREE.PlaneGeometry(wid,dep),new THREE.MeshLambertMaterial({color:0x7a8a9b})); fl.rotation.x=-HP; fl.position.set(cx,0.001,(B.z0+B.z1)/2); fl.receiveShadow=true; h.add(fl);
+    const back=new THREE.Mesh(new THREE.BoxGeometry(wid,12,1),wallM); back.position.set(cx,6,B.z0-0.5); back.receiveShadow=true; h.add(back);
+    for(const x of[B.x0-0.5,B.x1+0.5]){ const w=new THREE.Mesh(new THREE.BoxGeometry(1,12,dep+1),wallM); w.position.set(x,6,(B.z0+B.z1)/2); h.add(w); }
+    const stripe=new THREE.Mesh(new THREE.BoxGeometry(wid,0.8,1.05),new THREE.MeshLambertMaterial({color:0xf4a300})); stripe.position.set(cx,2,B.z0-0.5); h.add(stripe);
+    const sign=new THREE.Sprite(new THREE.SpriteMaterial({map:textTex('🏁 GARAGE 🏁',0xffffff,'#c0392b')})); sign.scale.set(10,2,1); sign.position.set(cx,9.5,B.z0+0.2); h.add(sign);
+    for(const [xa,xb] of [[B.x0,cx-13],[cx+13,B.x1]]){ const bar=new THREE.Mesh(new THREE.BoxGeometry(xb-xa,1.2,0.8),new THREE.MeshLambertMaterial({color:0xf4a300})); bar.position.set((xa+xb)/2,0.6,B.z1+0.4); bar.castShadow=true; h.add(bar); }
+    // road out of the front gate (the same road you drive on when a run starts)
+    const road=new THREE.Mesh(new THREE.PlaneGeometry(18,BASE_ROAD),new THREE.MeshLambertMaterial({color:0x4a4f57})); road.rotation.x=-HP; road.position.set(cx,0.003,B.z1+BASE_ROAD/2); road.receiveShadow=true; h.add(road); const apr=new THREE.Mesh(new THREE.PlaneGeometry(26,6),road.material); apr.rotation.x=-HP; apr.position.set(cx,0.003,B.z1+3); h.add(apr);
+    for(let z=B.z1+2;z<B.z1+BASE_ROAD;z+=4){ const d=new THREE.Mesh(new THREE.PlaneGeometry(0.3,2),new THREE.MeshBasicMaterial({color:0xffffff})); d.rotation.x=-HP; d.position.set(cx,0.01,z); h.add(d); }
+    const ts=new THREE.Sprite(new THREE.SpriteMaterial({map:textTex('🏁 TO THE TRACK',0xffffff,'#27ae60')})); ts.scale.set(6,1.5,1); ts.position.set(cx+11,2.2,B.z1+4); h.add(ts);
     this.bayGroup=new THREE.Group(); h.add(this.bayGroup);
+    this.selRing=new THREE.Mesh(new THREE.RingGeometry(1.1,1.4,32),new THREE.MeshBasicMaterial({color:0xffd23f,side:THREE.DoubleSide})); this.selRing.rotation.x=-HP; this.selRing.visible=false; h.add(this.selRing);
     // walker
     const ch=this.walker=new THREE.Group(); const skin=new THREE.MeshLambertMaterial({color:0xffcc99}), shirt=new THREE.MeshLambertMaterial({color:0xe74c3c}), pants=new THREE.MeshLambertMaterial({color:0x2c5aa0}), dark=new THREE.MeshLambertMaterial({color:0x333333});
     const body=new THREE.Mesh(new THREE.BoxGeometry(0.62,0.7,0.36),shirt); body.position.y=1.05; ch.add(body);
@@ -976,48 +1010,76 @@ const Garage={
       const arm=new THREE.Group(); arm.position.set(sx*0.42,1.36,0); const am=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.62,0.2),shirt); am.position.y=-0.3; arm.add(am); ch.add(arm); ch.userData.limbs.push(leg,arm); }
     ch.traverse(o=>{ if(o.isMesh) o.castShadow=true; }); ch.visible=false; h.add(ch);
     this.walk={on:false,pos:new THREE.Vector3(),yaw:0,goal:null,phase:0,near:-1};
+    this.edit={on:false,tool:'move',selBay:-1,selProp:-1};
     this.placeHall(); },
-  placeHall(){ this.hall.position.x=-SAVE.cur*BAY_SP; },
-  refreshHall(){ const g=this.bayGroup; g.clear(); const cz=(GRID.z0+GRID.z1+1)/2*C, L=(GRID.z1-GRID.z0+1)*C;
-    SAVE.slots.forEach((sl,i)=>{ const bx=i*BAY_SP; const cur=i===SAVE.cur;
-      const lab=new THREE.Sprite(new THREE.SpriteMaterial({map:textTex(sl?`${i+1}. ${sl.name}`:`${i+1}. ➕ Empty bay`,0xffffff,i===SAVE.cur?'#27ae60':(sl?'#2c3e50':'#7f8c8d'))})); lab.scale.set(6,1.3,1); lab.position.set(bx,4.6,cz-L/2-0.5); g.add(lab);
-      if(!sl||cur) return;
-      const car=new THREE.Group(); car.position.x=bx; for(const b of sl.blocks) car.add(blockMeshFor(b)); g.add(car); }); },
-  setWalk(on){ const w=this.walk; if(on===w.on) return; w.on=on; if(this.carry) this.cancelCarry();
+  bayPos(i){ return baseLayout().bays[i]; },
+  placeHall(){ const p=this.bayPos(SAVE.cur); this.hall.position.set(-p[0],0,-p[1]); },
+  refreshHall(){ const g=this.bayGroup; g.clear(); const BL=baseLayout(); const cz=(GRID.z0+GRID.z1+1)/2*C, L=(GRID.z1-GRID.z0+1)*C, W=(GRID.x1-GRID.x0+1)*C;
+    const padM=new THREE.MeshLambertMaterial({color:0x3d4f61}), lineM=new THREE.MeshLambertMaterial({color:0xf4d03f});
+    BL.bays.forEach(([bx,bz],i)=>{ const sl=SAVE.slots[i];
+      const pad=new THREE.Mesh(new THREE.PlaneGeometry(W+1.2,L+1.2),padM); pad.rotation.x=-HP; pad.position.set(bx,0.002,bz+cz); pad.receiveShadow=true; g.add(pad);
+      for(const sx of[-1,1]){ const ln=new THREE.Mesh(new THREE.BoxGeometry(0.2,0.03,L+1.2),lineM); ln.position.set(bx+sx*(W/2+0.7),0.015,bz+cz); g.add(ln); }
+      const num=new THREE.Mesh(new THREE.PlaneGeometry(3.2,0.8),new THREE.MeshBasicMaterial({map:textTex('BAY '+(i+1),0x222222,'#f4d03f'),transparent:true})); num.rotation.x=-HP; num.position.set(bx,0.02,bz+L/2+cz+2); g.add(num);
+      const lab=new THREE.Sprite(new THREE.SpriteMaterial({map:textTex(sl?`${i+1}. ${sl.name}`:`${i+1}. ➕ Empty bay`,0xffffff,i===SAVE.cur?'#27ae60':(sl?'#2c3e50':'#7f8c8d'))})); lab.scale.set(6,1.3,1); lab.position.set(bx,4.6,bz+cz-L/2-0.5); g.add(lab);
+      if(!sl||i===SAVE.cur) return;
+      const car=new THREE.Group(); car.position.set(bx,0,bz); for(const b of sl.blocks) car.add(blockMeshFor(b)); g.add(car); });
+    BL.props.forEach(pr=>{ const m=makePropMesh(pr); g.add(m); });
+    this.updateSelRing(); },
+  updateSelRing(){ const e=this.edit, r=this.selRing, BL=baseLayout(); r.visible=false; if(!e.on) return;
+    if(e.selBay>=0){ const p=BL.bays[e.selBay]; r.position.set(p[0],0.05,p[1]); r.scale.setScalar(4.5); r.visible=true; }
+    else if(e.selProp>=0&&BL.props[e.selProp]){ const p=BL.props[e.selProp]; r.position.set(p.x,0.05,p.z); r.scale.setScalar(1.3); r.visible=true; } },
+  setWalk(on){ const w=this.walk; if(on===w.on) return; w.on=on; if(this.carry) this.cancelCarry(); if(!on) this.setEdit(false);
     document.body.classList.toggle('walking',on); $('#walkBox').classList.toggle('hidden',!on); $('#bWalk').classList.toggle('on',on);
     this.walker.visible=on; w.goal=null;
-    if(on){ w.pos.set(SAVE.cur*BAY_SP+(BAY_SP/2),0,4); w.yaw=Math.PI; this.orbit.dist=12; this.orbit.pitch=0.42; this.orbit.yaw=0.25; this.target=null; this.hoverBox.visible=false; }
+    if(on){ const p=this.bayPos(SAVE.cur); w.pos.set(p[0]+BAY_SP/2,0,p[1]+4); w.yaw=Math.PI; this.orbit.dist=12; this.orbit.pitch=0.42; this.orbit.yaw=0.25; this.target=null; this.hoverBox.visible=false; }
     else { this.orbit.t.set(0,0.7,0); this.orbit.dist=9.5; }
-    this.group.visible=true; this.refreshHall(); this.updateGhost(); this.updateWalkBox(); Sfx.play('click'); },
+    this.refreshHall(); this.updateGhost(); this.updateWalkBox(); Sfx.play('click'); },
+  setEdit(on){ const e=this.edit; e.on=on&&SAVE.owner; e.selBay=-1; e.selProp=-1; $('#baseBar').classList.toggle('hidden',!e.on); $('#bEditBase')&&$('#bEditBase').classList.toggle('on',e.on);
+    if(e.on){ this.walk.goal=null; this.orbit.dist=22; this.orbit.pitch=0.85; this.renderBaseBar(); toast('🏗️ Base editor: click a bay to pick it up, click the floor to drop it'); } else if(this.walk.on){ this.orbit.dist=12; this.orbit.pitch=0.42; }
+    this.updateSelRing(); },
+  renderBaseBar(){ const e=this.edit; const tools=[['move','✋','Move bays & props'],...Object.entries(PROP_TYPES).map(([k,v])=>[k,v.ic,v.name])];
+    $('#baseTools').innerHTML=tools.map(([k,ic,n])=>`<button data-bt="${k}" title="${n}" class="${e.tool===k?'on':''}">${ic}<span class="tx"> ${k==='move'?'Move':''}</span></button>`).join('');
+    $('#baseSel').textContent=e.selBay>=0?`Bay ${e.selBay+1} picked up: click the floor to drop it`:e.selProp>=0?`${PROP_TYPES[baseLayout().props[e.selProp].t].name} selected: click floor to move it`:e.tool==='move'?'Click a bay or prop to pick it up':`Click the floor to place: ${PROP_TYPES[e.tool].name}`; },
+  baseClick(x,y){ const p=this.floorAt(x,y); if(!p) return; const e=this.edit, BL=ownBase(); const sx=Math.round(p.x*2)/2, sz=Math.round(p.z*2)/2;
+    if(e.tool!=='move'){ BL.props.push({t:e.tool,x:sx,z:sz,r:0}); e.selProp=BL.props.length-1; Sfx.play('place'); }
+    else if(e.selBay>=0){ const np=[Math.round(p.x),Math.round(p.z)]; const why=bayBlocked(BL,e.selBay,np); if(why){ Sfx.play('error'); toast('🚫 '+why); return; }
+      BL.bays[e.selBay]=np; if(e.selBay===SAVE.cur){ const w=this.walk; } e.selBay=-1; Sfx.play('place'); this.placeHall(); }
+    else if(e.selProp>=0){ const pr=BL.props[e.selProp]; const d=Math.hypot(pr.x-p.x,pr.z-p.z);
+      const hit=this.propAt(p); if(hit>=0&&hit!==e.selProp){ e.selProp=hit; } else if(d<0.4){ e.selProp=-1; } else { pr.x=sx; pr.z=sz; Sfx.play('place'); } }
+    else { const hp=this.propAt(p); if(hp>=0){ e.selProp=hp; Sfx.play('click'); }
+      else { const hb=this.bayAtPt(p.x,p.z); if(hb>=0){ e.selBay=hb; Sfx.play('click'); } } }
+    persist(); this.refreshHall(); this.renderBaseBar(); },
+  propAt(p){ const P=baseLayout().props; let best=-1,bd=1.6; P.forEach((pr,i)=>{ const d=Math.hypot(pr.x-p.x,pr.z-p.z); if(d<bd){bd=d;best=i;} }); return best; },
+  bayAtPt(x,z){ const BL=baseLayout(); const hx=(GRID.x1-GRID.x0+1)*C/2+0.7; for(let i=0;i<BL.bays.length;i++){ const [bx,bz]=BL.bays[i]; if(Math.abs(x-bx)<hx&&z>bz+GRID.z0*C-0.7&&z<bz+(GRID.z1+1)*C+2.8) return i; } return -1; },
+  floorAt(x,y){ const r=canvas.getBoundingClientRect(); const nd=new THREE.Vector2((x-r.left)/r.width*2-1,-(y-r.top)/r.height*2+1);
+    this.ray.setFromCamera(nd,this.cam); const p=new THREE.Vector3(); if(!this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),p)) return null; return this.hall.worldToLocal(p); },
   enterBay(i){ if(!SAVE.slots[i]){ SAVE.slots[i]={name:'Car '+(i+1),blocks:[{id:0,p:[-1,1,-1],r:[0,0,0]}]}; toast('🆕 New car in bay '+(i+1)); }
     else toast('🔧 Building '+SAVE.slots[i].name);
     this.loadSlot(i); this.setWalk(false); },
   loadSlot(i){ SAVE.cur=i; this.undoS=[]; this.redoS=[]; this.placeHall(); this.refresh(); this.refreshHall(); },
-  bayNear(){ const p=this.walk.pos; const i=Math.round(p.x/BAY_SP); if(i<0||i>=NSLOTS) return -1; if(Math.abs(p.x-i*BAY_SP)>BAY_SP/2-0.5||p.z<-12||p.z>12) return -1; return i; },
+  bayNear(){ const p=this.walk.pos; const BL=baseLayout(); let best=-1,bd=1e9; BL.bays.forEach(([bx,bz],i)=>{ const dx=Math.abs(p.x-bx), dz=p.z-bz; if(dx<BAY_SP/2-0.5&&dz>-12&&dz<12){ const d=dx+Math.abs(dz)*0.3; if(d<bd){bd=d;best=i;} } }); return best; },
   updateWalkBox(){ const i=this.walk.near; const sl=SAVE.slots[i];
     $('#walkTxt').innerHTML=i<0?'🚶 Walk to a bay to visit it':`Bay ${i+1}: <b>${sl?escapeHtml(sl.name):'empty'}</b>${sl?` · ${sl.blocks.length} parts`:''}`;
-    $('#bEnter').classList.toggle('hidden',i<0); $('#bEnter').textContent=sl?'🔧 Build here (E)':'🆕 Start a new car (E)'; },
+    $('#bEnter').classList.toggle('hidden',i<0); $('#bEnter').textContent=sl?'🔧 Build here (E)':'🆕 Start a new car (E)';
+    $('#bEditBase').classList.toggle('hidden',!SAVE.owner); },
   updateWalk(dt){ const w=this.walk, o=this.orbit; let mx=0,mz=0; const K=this.wkeys||{};
     if(K.w||K.arrowup) mz-=1; if(K.s||K.arrowdown) mz+=1; if(K.a||K.arrowleft) mx-=1; if(K.d||K.arrowright) mx+=1;
     let vx=0,vz=0;
     if(mx||mz){ w.goal=null; const l=Math.hypot(mx,mz); const sy=Math.sin(o.yaw), cy=Math.cos(o.yaw); vx=(mx*cy+mz*sy)/l; vz=(-mx*sy+mz*cy)/l; }
     else if(w.goal){ const dx=w.goal.x-w.pos.x, dz=w.goal.z-w.pos.z, d=Math.hypot(dx,dz); if(d<0.25) w.goal=null; else { vx=dx/d; vz=dz/d; } }
-    const sp=6.5, moving=vx||vz;
+    const sp=this.edit.on?11:6.5, moving=vx||vz;
     if(moving){ w.pos.x+=vx*sp*dt; w.pos.z+=vz*sp*dt; const ty=Math.atan2(vx,vz); let dy=ty-w.yaw; dy=Math.atan2(Math.sin(dy),Math.cos(dy)); w.yaw+=dy*Math.min(1,dt*12); w.phase+=dt*11; }
     else w.phase*=0.8;
-    // stay in hall, don't walk through parked cars
-    w.pos.x=clamp(w.pos.x,-11,(NSLOTS-1)*BAY_SP+11); w.pos.z=clamp(w.pos.z,-13,17);
-    const hx=(GRID.x1-GRID.x0+1)*C/2+0.4, z0=GRID.z0*C-0.4, z1=(GRID.z1+1)*C+0.4;
-    SAVE.slots.forEach((sl,i)=>{ if(!sl||!sl.blocks.length) return; const dx=w.pos.x-i*BAY_SP; if(Math.abs(dx)<hx&&w.pos.z>z0&&w.pos.z<z1){
-      const pen=[hx-dx,dx+hx,z1-w.pos.z,w.pos.z-z0]; const m=Math.min(...pen); const k=pen.indexOf(m);
-      if(k===0) w.pos.x=i*BAY_SP+hx; else if(k===1) w.pos.x=i*BAY_SP-hx; else if(k===2) w.pos.z=z1; else w.pos.z=z0; } });
+    const B=BASE_RECT, gx=(B.x0+B.x1)/2; w.pos.x=clamp(w.pos.x,B.x0+0.6,B.x1-0.6); w.pos.z=clamp(w.pos.z,B.z0+0.6,B.z1+BASE_ROAD-1); if(w.pos.z>B.z1-0.4){ const gw=w.pos.z<B.z1+6?12.6:8.6; if(Math.abs(w.pos.x-gx)>gw){ if(w.pos.z<B.z1+0.4) w.pos.z=B.z1-0.4; else w.pos.x=clamp(w.pos.x,gx-gw,gx+gw); } }
+    if(!this.edit.on){ const hx=(GRID.x1-GRID.x0+1)*C/2+0.4;
+      baseLayout().bays.forEach(([bx,bz],i)=>{ const sl=SAVE.slots[i]; if(!sl||!sl.blocks.length) return; const z0=bz+GRID.z0*C-0.4, z1=bz+(GRID.z1+1)*C+0.4; const dx=w.pos.x-bx; if(Math.abs(dx)<hx&&w.pos.z>z0&&w.pos.z<z1){
+        const pen=[hx-dx,dx+hx,z1-w.pos.z,w.pos.z-z0]; const m=Math.min(...pen); const k=pen.indexOf(m);
+        if(k===0) w.pos.x=bx+hx; else if(k===1) w.pos.x=bx-hx; else if(k===2) w.pos.z=z1; else w.pos.z=z0; } }); }
     const ch=this.walker; ch.position.copy(w.pos); ch.rotation.y=w.yaw; ch.position.y=moving?Math.abs(Math.sin(w.phase))*0.08:0;
     ch.userData.limbs.forEach((l,j)=>{ l.rotation.x=Math.sin(w.phase+(j%2?Math.PI:0)+(j>1?Math.PI:0))*0.7; });
     const t=this.hall.localToWorld(w.pos.clone()); o.t.lerp(new THREE.Vector3(t.x,1.2,t.z),Math.min(1,dt*8));
     const n=this.bayNear(); if(n!==w.near){ w.near=n; this.updateWalkBox(); } },
-  walkClick(x,y){ const r=canvas.getBoundingClientRect(); const nd=new THREE.Vector2((x-r.left)/r.width*2-1,-(y-r.top)/r.height*2+1);
-    this.ray.setFromCamera(nd,this.cam); const p=new THREE.Vector3(); if(!this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),p)) return;
-    this.walk.goal=this.hall.worldToLocal(p); },
+  walkClick(x,y){ if(this.edit.on) return this.baseClick(x,y); const p=this.floorAt(x,y); if(p) this.walk.goal=p; },
   // ------- design operations -------
   used(id){ let n=0; for(const b of this.d.blocks) if(b.id===id) n++; return n; },
   canPlace(b){ const def=BLOCKS[b.id]; if(!def||def.p.noplace) return {ok:false,why:'Not placeable'};
@@ -1232,7 +1294,8 @@ const Drive={
     this.track=Track.build(this,mode);
     const sp=this.track.checkpoints[startCp]||this.track.checkpoints[0];
     this.startCp=startCp; this.lastCp=startCp; this.startZ=sp.z; this.maxZ=sp.z;
-    this.buildCar(design.blocks,new THREE.Vector3(sp.x,sp.y,sp.z+2));
+    const sw=(mode==='run'&&startCp===0)?this.track.spawn:null;
+    this.buildCar(design.blocks,sw?new THREE.Vector3(sw.x,sp.y,sw.z):new THREE.Vector3(sp.x,sp.y,sp.z+2));
     this.run={coins:0,coinF:0,crateGold:0,cpGold:0,toilet:0,cps:new Set(),startCp};
     this.camYaw=0; this.look={yaw:0,pitch:0,t:0}; this.fpv=false;
     STATE='drive'; Music.mode='drive'; renderer.shadowMap.enabled=SAVE.settings.shadows;
@@ -1746,6 +1809,27 @@ const Track={
     // ---------- ZONE 1 : SUNNY MEADOWS (0..360) ----------
     curZone=0; tr.zones.push({name:zs(0).name,z0:-1e9,style:zs(0)});
     ground(-16,0,{surf:'start'}); checkpoint(-6,0,0,true,'🏁 START');
+    { // ---- the garage base: every run starts parked in your bay; drive out of the gate down the road ----
+      const B=BASE_RECT, BL=baseLayout(), ox=-(B.x0+B.x1)/2, oz=-16-BASE_ROAD-B.z1, cx=ox+(B.x0+B.x1)/2, cz=oz+(B.z0+B.z1)/2, wid=B.x1-B.x0, dep=B.z1-B.z0;
+      box(cx,-1,cz,wid,2,dep,0x7a8a9b,{surf:'start'}); const cl=new THREE.Mesh(boxG(wid,26,dep),mat(zs(0).cliff)); cl.position.set(cx,-15,cz); S.add(cl);
+      box(cx,3,oz+B.z0-0.5,wid,6,1,0xd6c9a8,{vh:6}); box(cx,2,oz+B.z0+0.05,wid,0.8,0.2,0xf4a300);
+      for(const x of[B.x0-0.5,B.x1+0.5]) box(x+ox,3,cz,1,6,dep+1,0xd6c9a8);
+      { const gx=(B.x0+B.x1)/2, a=gx-13-B.x0, b=B.x1-(gx+13); box(ox+B.x0+a/2,0.6,oz+B.z1+0.4,a,1.2,0.8,0xf4a300); box(ox+gx+13+b/2,0.6,oz+B.z1+0.4,b,1.2,0.8,0xf4a300);
+        box(0,-1,oz+B.z1+3,26,2,6,0x4a4f57,{surf:'start'}); }
+      const gs=new THREE.Sprite(new THREE.SpriteMaterial({map:textTex('🏁 GARAGE 🏁',0xffffff,'#c0392b')})); gs.scale.set(10,2,1); gs.position.set(cx,7.5,oz+B.z0+0.5); S.add(gs);
+      ground(-16-BASE_ROAD,-16,{surf:'start',color:0x4a4f57}); sign(11,-16-BASE_ROAD+3,'🏁 TO THE TRACK');
+      const BW=(GRID.x1-GRID.x0+1)*C, L=(GRID.z1-GRID.z0+1)*C, gcz=(GRID.z0+GRID.z1+1)/2*C;
+      BL.bays.forEach(([bx,bz],i)=>{ const x=bx+ox, z=bz+oz; const pad=new THREE.Mesh(new THREE.PlaneGeometry(BW+1.2,L+1.2),mat(0x3d4f61)); pad.rotation.x=-HP; pad.position.set(x,0.01,z+gcz); pad.receiveShadow=true; S.add(pad);
+        for(const sx of[-1,1]){ const ln=new THREE.Mesh(boxG(0.2,0.03,L+1.2),mat(0xf4d03f)); ln.position.set(x+sx*(BW/2+0.7),0.02,z+gcz); S.add(ln); }
+        if(i===SAVE.cur&&mode==='run'){ tr.spawn={x,z}; return; }
+        const sl=SAVE.slots[i]; if(!sl||!sl.blocks.length) return; const g=new THREE.Group(); g.position.set(x,0,z); const bb=new THREE.Box3();
+        for(const b of sl.blocks){ const m=blockMeshFor(b); g.add(m); } S.add(g); g.updateMatrixWorld(true); bb.setFromObject(g);
+        const sz=bb.getSize(new THREE.Vector3()), ce=bb.getCenter(new THREE.Vector3()); box(ce.x,ce.y,ce.z,sz.x,sz.y,sz.z,0,{invisible:true,surf:'metal'}); });
+      for(const pr of BL.props){ const T=PROP_TYPES[pr.t]; if(!T) continue; const m=makePropMesh({...pr,x:pr.x+ox,z:pr.z+oz}); S.add(m); const ry=(pr.r||0)*HP;
+        if(T.size){ const [sx,sy,sz]=T.size, odd=(pr.r||0)%2; const bd=box(pr.x+ox,sy/2,pr.z+oz,odd?sz:sx,sy,odd?sx:sz,0,{invisible:true,surf:'wood'}); }
+        else if(T.ramp){ const [w,l,h]=T.ramp, a=Math.atan2(h,l), Lr=Math.hypot(l,h); const b=new CANNON.Body({mass:0,material:D.mGround,collisionFilterGroup:G_WORLD}); b.addShape(new CANNON.Box(new CANNON.Vec3(w/2,0.15,Lr/2)));
+          b.position.set(pr.x+ox,h/2-0.1,pr.z+oz); const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(-a,ry,0,'YXZ')); b.quaternion.set(q.x,q.y,q.z,q.w); b.userData={surf:'wood',isGround:true}; W.addBody(b); } }
+    }
     sign(-5,8,'W = Drive  A/D = Steer'); sign(5,26,'Shift = Boost  R = Flip');
     ground(0,60); rail(-16,125,-1); rail(-16,125,1);
     coinLine(0,10,0,55,10);
@@ -1952,61 +2036,26 @@ function startRun(){ Sfx.init(); const st=carStats(Garage.d.blocks);
 // ---------- OWNER MODE ----------
 function ownerUI(){ $('#bOwner').classList.toggle('hidden',!SAVE.owner); Garage.renderParts(); Garage.updateTop(); Garage.refresh(false); }
 function hexStr(c){ return '#'+c.toString(16).padStart(6,'0'); }
-let ownerEdit=null;
-function openOwner(){ if(!SAVE.owner) return; const cu=SAVE.custom; const e=ownerEdit?cu.blocks.find(b=>b.id===ownerEdit):null;
-  const baseOpts=BLOCK_LIST.filter(d=>!d.p.custom).map(d=>`<option value="${d.id}" ${e&&e.base===d.id?'selected':''}>${d.icon} ${escapeHtml(d.name)} (${d.cat})</option>`).join('');
-  const catOpts=CATS.filter(c=>c[0]!=='all'&&c[0]!=='fav').map(c=>`<option value="${c[0]}" ${e&&e.cat===c[0]?'selected':''}>${c[2]} ${c[1]}</option>`).join('');
-  const sz=e?e.size:[2,1,2];
-  const list=cu.blocks.map(b=>`<div class="slot"><div style="font-size:20px">${escapeHtml(b.icon||'🧱')}</div><span style="width:18px;height:18px;border-radius:4px;background:${hexStr(b.col)}"></span><div class="sn">${escapeHtml(b.name)}<div style="font-size:12px;color:var(--mut)">works like ${escapeHtml(BLOCKS[b.base]?BLOCKS[b.base].name:'?')} · ${b.size.join('×')}</div></div><button data-oe="${b.id}">✏️</button><button class="r" data-od="${b.id}">🗑️</button></div>`).join('')||'<div style="color:var(--mut)">No custom blocks yet.</div>';
-  const cols=cu.colors.map(c=>`<span data-oc="${c}" title="Click to remove" style="display:inline-block;width:26px;height:26px;border-radius:6px;margin:2px;cursor:pointer;background:${hexStr(c)};border:2px solid #fff4"></span>`).join('')||'<span style="color:var(--mut)">none yet</span>';
-  const inp='style="width:100%"';
+function openOwner(){ if(!SAVE.owner) return;
   openModal(`<div class="mhead"><h2>👑 Owner Mode</h2>${closeBtn}</div><div class="mbody" style="font-size:14px">
-  <div style="color:var(--mut);margin-bottom:8px">You can place any block with no limits. Make blocks & colors, edit your 6 bays, then press <b>Get my code</b> and send it to Claude to put your designs into the game for everyone.</div>
-  <h3>🧱 ${e?'Edit block: '+escapeHtml(e.name):'Make a new block'}</h3>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-   <label style="grid-column:1/3">Works like (shape + function)<select id="oBase" ${inp}>${baseOpts}</select></label>
-   <label>Name<input id="oName" ${inp} maxlength="24" value="${e?escapeHtml(e.name):''}" placeholder="Mega Bumper"></label>
-   <label>Emoji icon<input id="oIcon" ${inp} maxlength="4" value="${e?escapeHtml(e.icon||''):''}" placeholder="🚀"></label>
-   <label>Category<select id="oCat" ${inp}><option value="">same as base</option>${catOpts}</select></label>
-   <label>Color<input id="oCol" type="color" ${inp} value="${e?hexStr(e.col):'#ff5e00'}"></label>
-   <label>Size X / Y / Z (cells)<div style="display:flex;gap:4px">${[0,1,2].map(k=>`<input id="oS${k}" type="number" min="1" max="8" value="${sz[k]}" style="width:33%">`).join('')}</div></label>
-   <label>Cost (gold)<input id="oCost" type="number" min="0" ${inp} value="${e?e.cost??'':''}" placeholder="same as base"></label>
-   <label>Weight<input id="oWt" type="number" min="0" step="0.5" ${inp} value="${e?e.wt??'':''}" placeholder="same as base"></label>
-   <label>Health (HP)<input id="oHp" type="number" min="1" ${inp} value="${e?e.hp??'':''}" placeholder="same as base"></label>
-   <label style="grid-column:1/3">Description<input id="oDesc" ${inp} maxlength="120" value="${e?escapeHtml(e.desc||''):''}" placeholder="What does it do?"></label>
-  </div>
-  <div style="display:flex;gap:6px;margin:8px 0"><button class="g" id="oSave">${e?'💾 Save changes':'➕ Create block'}</button>${e?'<button id="oCancel">Cancel</button>':''}</div>
-  ${list}
-  <h3>🎨 My colors</h3><div style="display:flex;gap:6px;align-items:center"><input id="oNewCol" type="color" value="#00ffaa"><button class="b" id="oAddCol">➕ Add color</button></div><div style="margin-top:4px">${cols}</div>
-  <h3>📤 Finish</h3><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="y" id="oExport">📤 Get my code</button><button id="oImport">📥 Load a code</button><button class="r" id="oLeave">🔒 Leave Owner Mode</button></div>
+  <div style="color:var(--mut);margin-bottom:8px">Design the starting garage base: move the 6 bays wherever you want, add walls, ramps, trees and more, and build the cars that sit in the bays (no part limits in Owner Mode). Every run starts inside this base and you drive out of the gate onto the track. When you're done press <b>Get my code</b> and send it to Claude.</div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="y" id="oBase">🏗️ Edit the base</button><button id="oResetBase">↩️ Reset base</button></div>
+  <h3>📤 Finish</h3><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="g" id="oExport">📤 Get my code</button><button id="oImport">📥 Load a code</button><button class="r" id="oLeave">🔒 Leave Owner Mode</button></div>
   <textarea id="oCode" class="hidden" rows="5" style="width:100%;margin-top:6px;font-family:monospace;font-size:11px"></textarea><div id="oCodeBtns" class="hidden" style="display:flex;gap:6px"></div>
   </div>`);
   const m=$('#modal'); m.querySelectorAll('input,textarea,select').forEach(x=>x.addEventListener('keydown',ev=>{ if(ev.key!=='Escape') ev.stopPropagation(); }));
-  $('#oBase').onchange=()=>{ const b=BLOCKS[+$('#oBase').value]; [0,1,2].forEach(k=>$('#oS'+k).value=b.size[k]); $('#oCol').value=hexStr(b.col>=0?b.col:0xffffff); };
-  if(!e) $('#oBase').onchange();
-  $('#oSave').onclick=()=>{ const name=$("#oName").value.replace(/[<>&"'`]/g,"").trim(); if(!name){ toast('Give your block a name'); return; }
-    const num=(id)=>{ const v=$(id).value; return v===''?undefined:Math.max(0,+v); };
-    const cb={id:e?e.id:Math.max(999,...cu.blocks.map(b=>b.id),...OWNER_DATA.blocks.map(b=>b.id))+1, base:+$('#oBase').value, name, icon:$("#oIcon").value.replace(/[<>&"'`]/g,"").trim(), cat:$('#oCat').value||undefined,
-      col:parseInt($('#oCol').value.slice(1),16), size:[0,1,2].map(k=>clamp(Math.round(+$('#oS'+k).value||1),1,8)), cost:num('#oCost'), wt:num('#oWt'), hp:num('#oHp'), desc:$("#oDesc").value.replace(/[<>&"'`]/g,"").trim()};
-    if(e) Object.assign(e,cb); else cu.blocks.push(cb); registerCustom(cb); ownerEdit=null; persist();
-    Garage.sel=cb.id; Garage.cat='all'; Garage.setTool('place'); ownerUI(); Sfx.play('buy'); toast(`✅ ${name} ${e?'updated':'created'} — it's selected, place it!`); openOwner(); };
-  if(e) $('#oCancel').onclick=()=>{ ownerEdit=null; openOwner(); };
-  m.querySelectorAll('[data-oe]').forEach(b=>b.onclick=()=>{ ownerEdit=+b.dataset.oe; openOwner(); });
-  m.querySelectorAll('[data-od]').forEach(b=>b.onclick=()=>{ const id=+b.dataset.od; if(!confirm('Delete this block? It is also removed from your cars.')) return;
-    cu.blocks=cu.blocks.filter(x=>x.id!==id); unregisterCustom(id); for(const sl of SAVE.slots) if(sl) sl.blocks=sl.blocks.filter(x=>x.id!==id);
-    if(Garage.sel===id) Garage.sel=1; persist(); ownerUI(); Garage.refreshHall(); openOwner(); });
-  $('#oAddCol').onclick=()=>{ const c=parseInt($('#oNewCol').value.slice(1),16); if(!PALETTE.includes(c)) PALETTE.push(c); if(!cu.colors.includes(c)) cu.colors.push(c); persist(); Garage.renderPaint(); Sfx.play('click'); openOwner(); };
-  m.querySelectorAll('[data-oc]').forEach(x=>x.onclick=()=>{ const c=+x.dataset.oc; cu.colors=cu.colors.filter(y=>y!==c); const i=PALETTE.indexOf(c); if(i>=0&&!OWNER_DATA.colors.includes(c)) PALETTE.splice(i,1); persist(); Garage.renderPaint(); openOwner(); });
+  $('#oBase').onclick=()=>{ closeModal(); Garage.setWalk(true); Garage.setEdit(true); };
+  $('#oResetBase').onclick=()=>{ if(!confirm('Reset the base to the default layout?')) return; SAVE.base=defaultBase(); persist(); Garage.placeHall(); Garage.refreshHall(); toast('Base reset'); };
   $('#oExport').onclick=async()=>{ const code=await makeOwnerCode(); const t=$('#oCode'); t.classList.remove('hidden'); t.value=code; t.readOnly=true; t.select();
     const bb=$('#oCodeBtns'); bb.classList.remove('hidden'); bb.innerHTML='<button class="g" id="oCopy">📋 Copy code</button><span style="color:var(--mut);font-size:12px;align-self:center">'+code.length+' characters · paste it to Claude</span>';
     $('#oCopy').onclick=()=>{ (navigator.clipboard?navigator.clipboard.writeText(code):Promise.reject()).then(()=>toast('📋 Copied! Send it to Claude.'),()=>{ t.select(); document.execCommand('copy'); toast('📋 Copied!'); }); }; };
   $('#oImport').onclick=()=>{ const t=$('#oCode'); t.classList.remove('hidden'); t.readOnly=false; t.value=''; t.placeholder='Paste a code here'; t.focus();
-    const bb=$('#oCodeBtns'); bb.classList.remove('hidden'); bb.innerHTML='<button class="g" id="oLoad">📥 Load it (replaces your blocks, colors and bays)</button>';
+    const bb=$('#oCodeBtns'); bb.classList.remove('hidden'); bb.innerHTML='<button class="g" id="oLoad">📥 Load it (replaces your base and bays)</button>';
     $('#oLoad').onclick=async()=>{ try{ await loadOwnerCode(t.value.trim()); toast('✅ Code loaded'); openOwner(); }catch(err){ Sfx.play('error'); toast('❌ That code does not work'); } }; };
-  $('#oLeave').onclick=()=>{ SAVE.owner=false; persist(); closeModal(); ownerUI(); toast('🔒 Owner Mode off'); }; }
+  $('#oLeave').onclick=()=>{ SAVE.owner=false; persist(); closeModal(); Garage.setEdit(false); ownerUI(); Garage.updateWalkBox(); toast('🔒 Owner Mode off'); }; }
 // Code = "BACFT1Z-" + base64(deflate(JSON)) (or "BACFT1-" + base64(JSON) if the browser can't compress)
 async function makeOwnerCode(){ const pack=bl=>bl.map(b=>[b.id,...b.p,...b.r,b.c??null,b.m?1:0]);
-  const data={v:1,blocks:SAVE.custom.blocks,colors:SAVE.custom.colors,slots:SAVE.slots.map(s=>s?{name:s.name,b:pack(s.blocks)}:null)};
+  const data={v:1,base:baseLayout(),blocks:SAVE.custom.blocks,colors:SAVE.custom.colors,slots:SAVE.slots.map(s=>s?{name:s.name,b:pack(s.blocks)}:null)};
   const bytes=new TextEncoder().encode(JSON.stringify(data)); let out=bytes, pre='BACFT1-';
   if(window.CompressionStream){ out=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); pre='BACFT1Z-'; }
   let bin=''; for(let i=0;i<out.length;i+=8192) bin+=String.fromCharCode(...out.subarray(i,i+8192)); return pre+btoa(bin); }
@@ -2017,6 +2066,7 @@ async function decodeOwnerCode(code){ const z=code.startsWith('BACFT1Z-'); if(!z
 async function loadOwnerCode(code){ const d=await decodeOwnerCode(code);
   for(const b of SAVE.custom.blocks) unregisterCustom(b.id); SAVE.custom={blocks:d.blocks||[],colors:d.colors||[]}; SAVE.custom.blocks.forEach(registerCustom);
   for(const c of SAVE.custom.colors) if(!PALETTE.includes(c)) PALETTE.push(c);
+  if(d.base) SAVE.base=d.base;
   d.slots.slice(0,NSLOTS).forEach((s,i)=>{ SAVE.slots[i]=s?{name:s.name,blocks:s.blocks.filter(b=>BLOCKS[b.id])}:null; }); if(!SAVE.slots[SAVE.cur]) SAVE.cur=SAVE.slots.findIndex(x=>x); if(SAVE.cur<0){ SAVE.cur=0; SAVE.slots[0]={name:'Car 1',blocks:[]}; }
   persist(); Garage.renderPaint(); Garage.loadSlot(SAVE.cur); ownerUI(); }
 window.__owner={makeOwnerCode,decodeOwnerCode,loadOwnerCode};
@@ -2024,6 +2074,12 @@ window.__owner={makeOwnerCode,decodeOwnerCode,loadOwnerCode};
 $('#bShop').onclick=()=>{ Sfx.init(); Sfx.play('click'); openShop(); };
 $('#bOwner').onclick=()=>{ Sfx.init(); Sfx.play('click'); openOwner(); };
 $('#bWalk').onclick=()=>{ Sfx.init(); Garage.setWalk(!Garage.walk.on); };
+$('#bEditBase').onclick=()=>Garage.setEdit(!Garage.edit.on);
+$('#baseTools').onclick=e=>{ const b=e.target.closest('[data-bt]'); if(!b) return; Garage.edit.tool=b.dataset.bt; Garage.edit.selBay=-1; Sfx.play('click'); Garage.updateSelRing(); Garage.renderBaseBar(); };
+$('#bpRot').onclick=()=>{ const e=Garage.edit, BL=ownBase(); if(e.selProp>=0){ const p=BL.props[e.selProp]; p.r=((p.r||0)+1)%4; persist(); Garage.refreshHall(); Sfx.play('rotate'); } else toast('Select a prop first'); };
+$('#bpDel').onclick=()=>{ const e=Garage.edit, BL=ownBase(); if(e.selProp>=0){ BL.props.splice(e.selProp,1); e.selProp=-1; persist(); Garage.refreshHall(); Garage.renderBaseBar(); Sfx.play('remove'); } else toast('Select a prop first (bays can be moved, not deleted)'); };
+$('#bpReset').onclick=()=>{ if(!confirm('Reset the base to the default layout?')) return; SAVE.base=defaultBase(); Garage.edit.selBay=Garage.edit.selProp=-1; persist(); Garage.placeHall(); Garage.refreshHall(); Garage.renderBaseBar(); };
+$('#bpDone').onclick=()=>Garage.setEdit(false);
 $('#bWalkBack').onclick=()=>Garage.setWalk(false);
 $('#bEnter').onclick=()=>{ if(Garage.walk.near>=0) Garage.enterBay(Garage.walk.near); };
 $('#bSlots').onclick=()=>{ Sfx.init(); Sfx.play('click'); openSlots(); };
