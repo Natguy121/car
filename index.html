@@ -5,9 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>BUILD A CAR FOR TREASURE</title>
 <style>
+body{position:fixed;inset:0;width:100%}
+#touch,#touch *{touch-action:none}
 :root{--bg:#1b1f3a;--panel:rgba(20,24,48,.88);--panel2:rgba(40,46,90,.92);--gold:#ffd23f;--acc:#3ddc97;--red:#ff5d5d;--blue:#4cc9f0;--txt:#f4f6ff;--mut:#9aa3c7}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;overflow:hidden;background:#87ceeb;font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;color:var(--txt);user-select:none;-webkit-user-select:none;touch-action:none}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;background:#87ceeb;font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;color:var(--txt);user-select:none;-webkit-user-select:none;touch-action:none}
 canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none}
 .hidden{display:none!important}
 #walkBox{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center;padding:10px 14px;font-weight:700;max-width:94vw}
@@ -2070,6 +2072,13 @@ async function loadOwnerCode(code){ const d=await decodeOwnerCode(code);
   d.slots.slice(0,NSLOTS).forEach((s,i)=>{ SAVE.slots[i]=s?{name:s.name,blocks:s.blocks.filter(b=>BLOCKS[b.id])}:null; }); if(!SAVE.slots[SAVE.cur]) SAVE.cur=SAVE.slots.findIndex(x=>x); if(SAVE.cur<0){ SAVE.cur=0; SAVE.slots[0]={name:'Car 1',blocks:[]}; }
   persist(); Garage.renderPaint(); Garage.loadSlot(SAVE.cur); ownerUI(); }
 window.__owner={makeOwnerCode,decodeOwnerCode,loadOwnerCode};
+// ---------- iOS: stop pinch / double-tap zoom and page scrolling (Safari ignores user-scalable=no) ----------
+['gesturestart','gesturechange','gestureend'].forEach(t=>document.addEventListener(t,e=>e.preventDefault(),{passive:false}));
+document.addEventListener('touchmove',e=>{ if(e.touches.length>1||!e.target.closest('.mbody,#partList,#shopBody,textarea,input')) e.preventDefault(); },{passive:false});
+document.addEventListener('touchstart',e=>{ if(e.touches.length>1||e.target.closest('#touch')) e.preventDefault(); },{passive:false});
+let lastTouchEnd=0; document.addEventListener('touchend',e=>{ const n=Date.now(); if(n-lastTouchEnd<350&&!e.target.closest('input,textarea,select')) e.preventDefault(); lastTouchEnd=n; },{passive:false});
+document.addEventListener('dblclick',e=>e.preventDefault(),{passive:false});
+window.addEventListener('scroll',()=>{ if(scrollX||scrollY) scrollTo(0,0); });
 // ---------- WIRING ----------
 $('#bShop').onclick=()=>{ Sfx.init(); Sfx.play('click'); openShop(); };
 $('#bOwner').onclick=()=>{ Sfx.init(); Sfx.play('click'); openOwner(); };
